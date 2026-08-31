@@ -8,7 +8,7 @@ RUN chmod +x gradlew && ./gradlew dependencies --no-daemon
 COPY src src
 RUN ./gradlew installDist --no-daemon
 
-FROM eclipse-temurin:21-jre-alpine AS runtime
+FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
 ENV APP_ENV=production ADMIN_HOST=0.0.0.0 ADMIN_PORT=4100
 

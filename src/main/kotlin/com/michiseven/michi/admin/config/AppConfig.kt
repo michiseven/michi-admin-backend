@@ -1,6 +1,9 @@
 package com.michiseven.michi.admin.config
 
 import java.io.File
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 data class AppConfig(
     val appEnv: String,
@@ -82,19 +85,28 @@ data class AppConfig(
                 ?: "http://localhost:3100"
             val adminAuthMode = getVal("ADMIN_AUTH_MODE") ?: "disabled"
 
-            val dbHost = getVal("POSTGRES_HOST") ?: "127.0.0.1"
-            val dbPort = getVal("POSTGRES_PORT")?.toIntOrNull() ?: 5432
-            val dbName = getVal("POSTGRES_DB") ?: "michi"
-            val dbUser = getVal("POSTGRES_USER") ?: "postgres"
-            val dbPassword = getVal("POSTGRES_PASSWORD") ?: ""
-            val dbSsl = getVal("DATABASE_SSL")?.toBooleanStrictOrNull() ?: false
+            val database = getVal("DATABASE_URL")?.let(::parsePostgresDatabaseUrl)
+                ?: DatabaseConfig(
+                    host = getVal("POSTGRES_HOST") ?: "127.0.0.1",
+                    port = getVal("POSTGRES_PORT")?.toIntOrNull() ?: 5432,
+                    databaseName = getVal("POSTGRES_DB") ?: "michi",
+                    username = getVal("POSTGRES_USER") ?: "postgres",
+                    password = getVal("POSTGRES_PASSWORD") ?: "",
+                    ssl = getVal("DATABASE_SSL")?.toBooleanStrictOrNull() ?: false
+                )
 
-            val adminDbHost = getVal("ADMIN_POSTGRES_HOST") ?: dbHost
-            val adminDbPort = getVal("ADMIN_POSTGRES_PORT")?.toIntOrNull() ?: dbPort
-            val adminDbName = getVal("ADMIN_POSTGRES_DB") ?: dbName
-            val adminDbUser = getVal("ADMIN_POSTGRES_USER") ?: dbUser
-            val adminDbPassword = getVal("ADMIN_POSTGRES_PASSWORD") ?: dbPassword
-            val adminDbSsl = getVal("ADMIN_DATABASE_SSL")?.toBooleanStrictOrNull() ?: dbSsl
+            val adminDatabase = getVal("ADMIN_DATABASE_URL")?.let(::parsePostgresDatabaseUrl)
+                ?: database.copy(
+                    host = getVal("ADMIN_POSTGRES_HOST") ?: database.host,
+                    port = getVal("ADMIN_POSTGRES_PORT")?.toIntOrNull() ?: database.port,
+                    databaseName = getVal("ADMIN_POSTGRES_DB") ?: database.databaseName,
+                    username = getVal("ADMIN_POSTGRES_USER") ?: database.username,
+                    password = getVal("ADMIN_POSTGRES_PASSWORD") ?: database.password,
+                    ssl = getVal("ADMIN_DATABASE_SSL")?.toBooleanStrictOrNull() ?: database.ssl,
+                    maximumPoolSize = 5,
+                    minimumIdle = 1,
+                    readOnly = false
+                )
             val adminMigrationsEnabled = getVal("ADMIN_MIGRATIONS_ENABLED")
                 ?.toBooleanStrictOrNull() ?: false
             val adminSessionTtlHours = getVal("ADMIN_SESSION_TTL_HOURS")?.toLongOrNull() ?: 12
@@ -104,25 +116,8 @@ data class AppConfig(
                 host = host,
                 port = port,
                 apiPrefix = apiPrefix,
-                database = DatabaseConfig(
-                    host = dbHost,
-                    port = dbPort,
-                    databaseName = dbName,
-                    username = dbUser,
-                    password = dbPassword,
-                    ssl = dbSsl
-                ),
-                adminDatabase = DatabaseConfig(
-                    host = adminDbHost,
-                    port = adminDbPort,
-                    databaseName = adminDbName,
-                    username = adminDbUser,
-                    password = adminDbPassword,
-                    ssl = adminDbSsl,
-                    maximumPoolSize = 5,
-                    minimumIdle = 1,
-                    readOnly = false
-                ),
+                database = database,
+                adminDatabase = adminDatabase.copy(maximumPoolSize = 5, minimumIdle = 1, readOnly = false),
                 adminMigrationsEnabled = adminMigrationsEnabled,
                 adminSessionTtlHours = adminSessionTtlHours,
                 adminBootstrapEmail = getVal("ADMIN_BOOTSTRAP_EMAIL"),
@@ -137,6 +132,32 @@ data class AppConfig(
             return config
         }
     }
+}
+
+internal fun parsePostgresDatabaseUrl(rawUrl: String): DatabaseConfig {
+    val uri = URI(rawUrl)
+    require(uri.scheme == "postgres" || uri.scheme == "postgresql") {
+        "DATABASE_URL must use the postgres or postgresql scheme"
+    }
+    val credentials = (uri.rawUserInfo ?: "").split(":", limit = 2)
+    val decode: (String) -> String = { URLDecoder.decode(it, StandardCharsets.UTF_8) }
+    val query = uri.rawQuery.orEmpty().split("&")
+        .filter { it.isNotBlank() }
+        .associate { part ->
+            val pair = part.split("=", limit = 2)
+            decode(pair[0]) to decode(pair.getOrElse(1) { "" })
+        }
+    val ssl = query["ssl"]?.toBooleanStrictOrNull() == true ||
+        query["sslmode"]?.lowercase() in setOf("require", "verify-ca", "verify-full")
+
+    return DatabaseConfig(
+        host = requireNotNull(uri.host) { "DATABASE_URL must include a host" },
+        port = if (uri.port == -1) 5432 else uri.port,
+        databaseName = decode(uri.rawPath.removePrefix("/")),
+        username = decode(credentials.firstOrNull().orEmpty()),
+        password = decode(credentials.getOrElse(1) { "" }),
+        ssl = ssl
+    )
 }
 
 data class DatabaseConfig(

@@ -5,6 +5,7 @@ import com.michiseven.michi.admin.common.SortDirection
 import com.michiseven.michi.admin.config.AppConfig
 import com.michiseven.michi.admin.config.DatabaseConfig
 import com.michiseven.michi.admin.config.EnvironmentValidator
+import com.michiseven.michi.admin.config.parsePostgresDatabaseUrl
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
@@ -12,6 +13,20 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AppConfigTest {
+
+    @Test
+    fun `database URL preserves encoded credentials and SSL settings`() {
+        val database = parsePostgresDatabaseUrl(
+            "postgresql://michi%20user:p%40ss%3Aword@192.168.0.112:5433/michi?sslmode=require"
+        )
+
+        assertEquals("192.168.0.112", database.host)
+        assertEquals(5433, database.port)
+        assertEquals("michi", database.databaseName)
+        assertEquals("michi user", database.username)
+        assertEquals("p@ss:word", database.password)
+        assertTrue(database.ssl)
+    }
 
     @Test
     fun `production environment rejects auth disabled`() {
